@@ -20,8 +20,46 @@ export type DashboardState = {
   marketList: MarketListResponse | null;
 };
 
+let resolvedApiBaseUrl: string | null = null;
+let runtimeConfigPromise: Promise<string> | null = null;
+
 export function defaultApiBaseUrl(): string {
-  return String(import.meta.env.VITE_API_BASE_URL || "").trim();
+  return resolvedApiBaseUrl || String(import.meta.env.VITE_API_BASE_URL || "").trim();
+}
+
+export async function resolveApiBaseUrl(): Promise<string> {
+  if (resolvedApiBaseUrl) {
+    return resolvedApiBaseUrl;
+  }
+
+  if (!runtimeConfigPromise) {
+    runtimeConfigPromise = (async () => {
+      const runtimeConfigUrl = new URL(`${import.meta.env.BASE_URL}runtime-config.json`, globalThis.location?.origin || "http://localhost").toString();
+
+      try {
+        const response = await fetch(runtimeConfigUrl, { cache: "no-store" });
+        if (response.ok) {
+          const payload = await response.json() as { apiBaseUrl?: string };
+          const configured = String(payload.apiBaseUrl || "").trim();
+          if (configured) {
+            resolvedApiBaseUrl = configured;
+            return configured;
+          }
+        }
+      } catch {
+      }
+
+      const fallback = String(import.meta.env.VITE_API_BASE_URL || "").trim();
+      if (fallback) {
+        resolvedApiBaseUrl = fallback;
+        return fallback;
+      }
+
+      throw new Error("missing_api_base_url");
+    })();
+  }
+
+  return runtimeConfigPromise;
 }
 
 export function createDashboardState(): DashboardState {
@@ -84,7 +122,7 @@ export async function fetchBootstrapData(): Promise<{
   latencyMs: number;
   receivedAt: number;
 }> {
-  const baseUrl = assertApiBaseUrl();
+  const baseUrl = await resolveApiBaseUrl();
   const startedAt = Date.now();
   const [runtime, analytics, marketList] = await Promise.all([
     fetchJson<RuntimePayload>(`${baseUrl}/api/runtime`),
@@ -101,26 +139,26 @@ export async function fetchBootstrapData(): Promise<{
 }
 
 export async function fetchMarketDetail(symbol: string): Promise<MarketDetailResponse> {
-  return fetchJson<MarketDetailResponse>(`${assertApiBaseUrl()}/api/market/${encodeURIComponent(symbol)}`);
+  return fetchJson<MarketDetailResponse>(`${await resolveApiBaseUrl()}/api/market/${encodeURIComponent(symbol)}`);
 }
 
 export async function fetchMarketCandles(symbol: string, interval = "5m", limit = 500): Promise<MarketCandlesResponse> {
-  const url = new URL(`${assertApiBaseUrl()}/api/market/${encodeURIComponent(symbol)}/candles`);
+  const url = new URL(`${await resolveApiBaseUrl()}/api/market/${encodeURIComponent(symbol)}/candles`);
   url.searchParams.set("interval", interval);
   url.searchParams.set("limit", String(limit));
   return fetchJson<MarketCandlesResponse>(url.toString());
 }
 
 export async function fetchMarketMarkers(symbol: string): Promise<MarketMarkersResponse> {
-  return fetchJson<MarketMarkersResponse>(`${assertApiBaseUrl()}/api/market/${encodeURIComponent(symbol)}/markers`);
+  return fetchJson<MarketMarkersResponse>(`${await resolveApiBaseUrl()}/api/market/${encodeURIComponent(symbol)}/markers`);
 }
 
 export async function fetchSignalDetail(signalId: string): Promise<SignalDetailResponse> {
-  return fetchJson<SignalDetailResponse>(`${assertApiBaseUrl()}/api/signals/${encodeURIComponent(signalId)}`);
+  return fetchJson<SignalDetailResponse>(`${await resolveApiBaseUrl()}/api/signals/${encodeURIComponent(signalId)}`);
 }
 
 export async function fetchTradeDetail(tradeId: string): Promise<TradeDetailResponse> {
-  return fetchJson<TradeDetailResponse>(`${assertApiBaseUrl()}/api/trades/${encodeURIComponent(tradeId)}`);
+  return fetchJson<TradeDetailResponse>(`${await resolveApiBaseUrl()}/api/trades/${encodeURIComponent(tradeId)}`);
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
@@ -131,12 +169,4 @@ async function fetchJson<T>(url: string): Promise<T> {
     throw new Error(`request_failed_${response.status}`);
   }
   return response.json() as Promise<T>;
-}
-
-function assertApiBaseUrl(): string {
-  const baseUrl = defaultApiBaseUrl();
-  if (!baseUrl) {
-    throw new Error("missing_api_base_url");
-  }
-  return baseUrl;
 }

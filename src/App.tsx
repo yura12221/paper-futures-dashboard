@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { defaultApiBaseUrl } from "./lib/telemetry-client";
+import { useEffect, useState } from "react";
+import { defaultApiBaseUrl, resolveApiBaseUrl } from "./lib/telemetry-client";
 import { formatDateTime } from "./lib/formatters";
 import { useTerminalData } from "./hooks/use-terminal-data";
 import { Sidebar } from "./components/layout/Sidebar";
@@ -33,10 +33,25 @@ export default function App() {
     selectTrade
   } = useTerminalData();
   const [page, setPage] = useState<PageId>("overview");
+  const [cloudflareUrl, setCloudflareUrl] = useState<string>(defaultApiBaseUrl());
 
   const runtime = state.runtime;
   const drawerOpen = Boolean(selectedSignal || selectedTrade);
-  const cloudflareUrl = useMemo(() => defaultApiBaseUrl(), []);
+
+  useEffect(() => {
+    let disposed = false;
+    void resolveApiBaseUrl()
+      .then((url) => {
+        if (!disposed) setCloudflareUrl(url);
+      })
+      .catch(() => {
+        if (!disposed) setCloudflareUrl(defaultApiBaseUrl());
+      });
+
+    return () => {
+      disposed = true;
+    };
+  }, []);
 
   return (
     <ErrorBoundary>
