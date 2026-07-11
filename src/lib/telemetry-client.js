@@ -1,26 +1,11 @@
-export const DASHBOARD_TOKEN_KEY = "paper-futures-dashboard-token";
-
 export function defaultApiBaseUrl() {
-  return import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8787";
-}
-
-export function loadStoredToken() {
-  return sessionStorage.getItem(DASHBOARD_TOKEN_KEY) || "";
-}
-
-export function persistToken(token) {
-  sessionStorage.setItem(DASHBOARD_TOKEN_KEY, token);
-}
-
-export function clearStoredToken() {
-  sessionStorage.removeItem(DASHBOARD_TOKEN_KEY);
+  return String(import.meta.env.VITE_API_BASE_URL || "").trim();
 }
 
 export function createDashboardState() {
   return {
     status: "idle",
     offline: false,
-    unauthorized: false,
     lastSuccessfulAt: null,
     lastError: null,
     latencyMs: null,
@@ -33,7 +18,6 @@ export function reduceDashboardState(state, event) {
     return {
       ...state,
       status: state.data ? "refreshing" : "loading",
-      unauthorized: false,
       lastError: null
     };
   }
@@ -43,21 +27,10 @@ export function reduceDashboardState(state, event) {
       ...state,
       status: "ready",
       offline: false,
-      unauthorized: false,
       lastError: null,
       latencyMs: event.latencyMs,
       data: event.data,
       lastSuccessfulAt: event.receivedAt
-    };
-  }
-
-  if (event.type === "unauthorized") {
-    return {
-      ...state,
-      status: "error",
-      unauthorized: true,
-      offline: false,
-      lastError: "Невірний або відсутній token."
     };
   }
 
@@ -66,7 +39,6 @@ export function reduceDashboardState(state, event) {
       ...state,
       status: state.data ? "ready" : "error",
       offline: true,
-      unauthorized: false,
       lastError: event.message || "BOT OFFLINE"
     };
   }
@@ -74,20 +46,18 @@ export function reduceDashboardState(state, event) {
   return state;
 }
 
-export async function fetchRuntimeData(token) {
-  const startedAt = Date.now();
-  const response = await fetch(`${defaultApiBaseUrl()}/api/runtime`, {
-    cache: "no-store",
-    headers: {
-      Authorization: `Bearer ${token}`
-    }
-  });
-
-  if (response.status === 401) {
-    const error = new Error("unauthorized");
-    error.code = 401;
+export async function fetchRuntimeData() {
+  const baseUrl = defaultApiBaseUrl();
+  if (!baseUrl) {
+    const error = new Error("missing_api_base_url");
+    error.code = "MISSING_API_BASE_URL";
     throw error;
   }
+
+  const startedAt = Date.now();
+  const response = await fetch(`${baseUrl}/api/runtime`, {
+    cache: "no-store"
+  });
 
   if (!response.ok) {
     const error = new Error(`request_failed_${response.status}`);

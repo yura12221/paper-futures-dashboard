@@ -11,6 +11,7 @@ Public static dashboard for the local paper-trading futures bot.
 - No `.env`
 - No API keys
 - No local data or runtime files
+- No dashboard auth token in the frontend bundle
 
 ## Required repository variable
 
@@ -27,5 +28,6 @@ Set it to the public HTTPS telemetry API URL, for example a Cloudflare Tunnel en
 ```powershell
 npm install
 npm run lint
+npm test
 npm run build
 ```

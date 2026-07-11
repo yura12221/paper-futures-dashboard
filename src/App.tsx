@@ -1,12 +1,9 @@
 import { useEffect, useReducer, useState } from "react";
 import type { ReactNode } from "react";
 import {
-  clearStoredToken,
   createDashboardState,
   defaultApiBaseUrl,
   fetchRuntimeData,
-  loadStoredToken,
-  persistToken,
   reduceDashboardState
 } from "./lib/telemetry-client";
 
@@ -39,27 +36,19 @@ type RuntimePayload = {
 
 export default function App() {
   const [page, setPage] = useState<PageName>("Огляд");
-  const [tokenDraft, setTokenDraft] = useState(loadStoredToken());
-  const [token, setToken] = useState(loadStoredToken());
   const [state, dispatch] = useReducer(reduceDashboardState, undefined, createDashboardState);
 
   useEffect(() => {
-    if (!token) return undefined;
-
     let disposed = false;
 
     const load = async () => {
       dispatch({ type: "request" });
       try {
-        const result = await fetchRuntimeData(token);
+        const result = await fetchRuntimeData();
         if (disposed) return;
         dispatch({ type: "success", ...result });
-      } catch (error) {
+      } catch {
         if (disposed) return;
-        if ((error as { code?: number }).code === 401) {
-          dispatch({ type: "unauthorized" });
-          return;
-        }
         dispatch({ type: "offline", message: "BOT OFFLINE" });
       }
     };
@@ -70,7 +59,7 @@ export default function App() {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [token]);
+  }, []);
 
   const runtime = (state.data || {}) as RuntimePayload;
   const overview = runtime.overview || {};
@@ -85,19 +74,6 @@ export default function App() {
   const publicConfig = runtime.publicConfig || {};
   const system = runtime.system || {};
 
-  const connect = () => {
-    const clean = tokenDraft.trim();
-    if (!clean) return;
-    persistToken(clean);
-    setToken(clean);
-  };
-
-  const logout = () => {
-    clearStoredToken();
-    setToken("");
-    setTokenDraft("");
-  };
-
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -110,11 +86,11 @@ export default function App() {
         <div className={`statusPanel ${state.offline ? "offline" : ""}`}>
           <div>
             <span className="statusLabel">Статус</span>
-            <strong>{state.offline ? "BOT OFFLINE" : token ? "ПІДКЛЮЧЕНО" : "ТОKEN ПОТРІБЕН"}</strong>
+            <strong>{state.offline ? "BOT OFFLINE" : "ПІДКЛЮЧЕНО"}</strong>
           </div>
           <div>
             <span className="statusLabel">API</span>
-            <strong className="mono">{defaultApiBaseUrl()}</strong>
+            <strong className="mono">{defaultApiBaseUrl() || "не задано"}</strong>
           </div>
           <div>
             <span className="statusLabel">Останнє оновлення</span>
@@ -124,23 +100,11 @@ export default function App() {
             <span className="statusLabel">Латентність API</span>
             <strong>{state.latencyMs != null ? `${state.latencyMs} мс` : "—"}</strong>
           </div>
-        </div>
-
-        <div className="authPanel">
-          <label htmlFor="tokenInput">DASHBOARD_READ_TOKEN</label>
-          <input
-            id="tokenInput"
-            type="password"
-            value={tokenDraft}
-            onChange={(event) => setTokenDraft(event.target.value)}
-            placeholder="Введіть read-only token"
-          />
-          <div className="authActions">
-            <button type="button" onClick={connect}>Підключити</button>
-            <button type="button" className="ghost" onClick={logout}>Вийти / очистити token</button>
-          </div>
-          {state.unauthorized ? <p className="errorText">API відхилив token.</p> : null}
-          {state.offline ? <p className="errorText">Останні значення збережені локально в сесії вкладки.</p> : null}
+          {state.offline ? (
+            <p className="errorText">
+              Збережені значення не скидаються. Dashboard відновить оновлення автоматично.
+            </p>
+          ) : null}
         </div>
 
         <nav className="pageNav" aria-label="Навігація">
@@ -169,263 +133,245 @@ export default function App() {
           <div className="modeBadge">{state.offline ? "BOT OFFLINE" : "READ ONLY"}</div>
         </header>
 
-        {!token ? (
-          <EmptyState />
-        ) : (
+        {page === "Огляд" ? (
           <>
-            {page === "Огляд" ? (
-              <>
-                <section className="cardGrid">
-                  <MetricCard label="Баланс" value={formatUsd(overview.paperBalance)} />
-                  <MetricCard label="Net PnL" value={formatSignedUsd(overview.netPnl)} tone={toneByNumber(overview.netPnl)} />
-                  <MetricCard label="PnL сьогодні" value={formatSignedUsd(overview.pnlToday)} tone={toneByNumber(overview.pnlToday)} />
-                  <MetricCard label="Відкриті позиції" value={String(overview.openPositionsCount ?? 0)} />
-                  <MetricCard label="Win rate" value={formatPercent(overview.winRate)} />
-                  <MetricCard label="Total fees" value={formatUsd(overview.totalFees)} />
-                  <MetricCard label="Max drawdown" value={formatPercent(overview.maxDrawdown)} tone="warn" />
-                  <MetricCard label="Bot status" value={system.botOnline ? "ONLINE" : "OFFLINE"} tone={system.botOnline ? "good" : "bad"} />
-                </section>
+            <section className="cardGrid">
+              <MetricCard label="Баланс" value={formatUsd(overview.paperBalance)} />
+              <MetricCard label="Net PnL" value={formatSignedUsd(overview.netPnl)} tone={toneByNumber(overview.netPnl)} />
+              <MetricCard label="PnL сьогодні" value={formatSignedUsd(overview.pnlToday)} tone={toneByNumber(overview.pnlToday)} />
+              <MetricCard label="Відкриті позиції" value={String(overview.openPositionsCount ?? 0)} />
+              <MetricCard label="Win rate" value={formatPercent(overview.winRate)} />
+              <MetricCard label="Total fees" value={formatUsd(overview.totalFees)} />
+              <MetricCard label="Max drawdown" value={formatPercent(overview.maxDrawdown)} tone="warn" />
+              <MetricCard label="Bot status" value={system.botOnline ? "ONLINE" : "OFFLINE"} tone={system.botOnline ? "good" : "bad"} />
+            </section>
 
-                <section className="twoCol">
-                  <Panel title="Equity curve">
-                    <LineChart points={equity.equityCurve || []} color="#66d9ef" currency />
-                  </Panel>
-                  <Panel title="Cumulative net PnL">
-                    <LineChart points={equity.cumulativeNetPnl || []} color="#7ee787" currency />
-                  </Panel>
-                  <Panel title="Fees over time">
-                    <BarChart items={equity.feesOverTime || []} color="#f2cc60" currency />
-                  </Panel>
-                  <Panel title="PnL by exit reason">
-                    <NamedBars items={equity.pnlByExitReason || []} />
-                  </Panel>
-                  <Panel title="Early abort value">
-                    <BarChart items={equity.earlyAbortValue || []} color="#ff8a65" currency />
-                  </Panel>
-                  <Panel title="Trades by setup type">
-                    <NamedBars items={equity.tradesBySetupType || []} countMode />
-                  </Panel>
-                </section>
-              </>
-            ) : null}
-
-            {page === "Відкриті позиції" ? (
-              <Panel title="Автооновлення кожні 5 секунд">
-                <Table
-                  columns={["Symbol", "Side", "Entry", "Current", "Stop", "Take", "RR", "Net PnL", "MFE", "MAE", "Age", "Score", "H1 regime"]}
-                  rows={positions.map((item) => [
-                    item.symbol,
-                    <SideBadge side={item.side} />,
-                    formatPrice(item.entryPrice),
-                    formatPrice(item.currentPrice),
-                    formatPrice(item.stopPrice),
-                    formatPrice(item.takePrice),
-                    formatNumber(item.rr, 2),
-                    <span className={toneByNumber(item.netPnl)}>{formatSignedUsd(item.netPnl)}</span>,
-                    formatNumber(item.mfe, 2),
-                    formatNumber(item.mae, 2),
-                    formatDuration(item.positionAgeMs),
-                    formatNumber(item.signalScore, 2),
-                    item.h1Regime || "—"
-                  ])}
-                  emptyText="Відкритих позицій поки немає."
-                />
+            <section className="twoCol">
+              <Panel title="Equity curve">
+                <LineChart points={equity.equityCurve || []} color="#66d9ef" currency />
               </Panel>
-            ) : null}
-
-            {page === "Кандидати" ? (
-              <div className="stack">
-                <Panel title="Активні candidates">
-                  <Table
-                    columns={["Symbol", "Direction", "Score", "Level", "Current", "Age", "Progress", "Flow", "Delta", "Imbalance", "Підтверджено", "Бракує", "RR", "Fees"]}
-                    rows={candidates.map((item) => [
-                      item.symbol,
-                      <SideBadge side={item.direction} />,
-                      formatNumber(item.score, 2),
-                      formatLevel(item.level),
-                      formatPrice(item.currentPrice),
-                      formatDuration(item.candidateAgeMs),
-                      formatCandidateProgress(item.confirmationProgress),
-                      formatNumber(item.flow, 2),
-                      formatNumber(item.delta, 2),
-                      formatNumber(item.imbalance, 2),
-                      joinList(item.reasonsPassed),
-                      joinList(item.reasonsMissing),
-                      formatNumber(item.expectedRr, 2),
-                      formatUsd(item.expectedFees)
-                    ])}
-                    emptyText="Активних candidates зараз немає."
-                  />
-                </Panel>
-                <Panel title="Останні candidates">
-                  <Table
-                    columns={["Symbol", "Status", "Direction", "Setup", "Regime", "RR", "Причина/стан"]}
-                    rows={recentCandidates.map((item) => [
-                      item.symbol,
-                      item.status,
-                      <SideBadge side={item.direction} />,
-                      item.setupType || "—",
-                      item.h1Regime || "—",
-                      formatNumber(item.expectedRr, 2),
-                      joinList(item.reasonsMissing)
-                    ])}
-                    emptyText="Ще немає історії candidates."
-                  />
-                </Panel>
-              </div>
-            ) : null}
-
-            {page === "Угоди" ? (
-              <Panel title="Останні paper trades">
-                <Table
-                  columns={["Symbol", "Side", "Setup", "Entry", "Exit", "Gross", "Fees", "Net", "Exit reason", "MAE", "MFE", "Closed"]}
-                  rows={trades.map((item) => [
-                    item.symbol,
-                    <SideBadge side={item.side} />,
-                    item.setupType || "—",
-                    formatPrice(item.entryPrice),
-                    formatPrice(item.exitPrice),
-                    formatSignedUsd(item.grossPnl),
-                    formatUsd(item.fees),
-                    <span className={toneByNumber(item.netPnl)}>{formatSignedUsd(item.netPnl)}</span>,
-                    item.exitReason,
-                    formatNumber(item.maeR, 2),
-                    formatNumber(item.mfeR, 2),
-                    formatDateTime(item.closedTimestamp)
-                  ])}
-                  emptyText="Угод ще немає."
-                />
+              <Panel title="Cumulative net PnL">
+                <LineChart points={equity.cumulativeNetPnl || []} color="#7ee787" currency />
               </Panel>
-            ) : null}
-
-            {page === "Early abort" ? (
-              <>
-                <section className="cardGrid">
-                  <MetricCard label="К-сть abort" value={String(earlyAbortSummary.total ?? 0)} />
-                  <MetricCard label="Врятували гроші" value={String(earlyAbortSummary.savedMoneyCount ?? 0)} tone="good" />
-                  <MetricCard label="Закрили майбутній TP" value={String(earlyAbortSummary.cutTpCount ?? 0)} tone="warn" />
-                  <MetricCard label="Сумарний abort value" value={formatSignedUsd(earlyAbortSummary.totalAbortValue)} tone={toneByNumber(earlyAbortSummary.totalAbortValue)} />
-                  <MetricCard label="Середній abort value" value={formatSignedUsd(earlyAbortSummary.averageAbortValue)} tone={toneByNumber(earlyAbortSummary.averageAbortValue)} />
-                  <MetricCard label="Actual PnL" value={formatSignedUsd(earlyAbortSummary.actualPnl)} tone={toneByNumber(earlyAbortSummary.actualPnl)} />
-                  <MetricCard label="Hypothetical PnL" value={formatSignedUsd(earlyAbortSummary.hypotheticalPnlWithoutAbort)} tone={toneByNumber(earlyAbortSummary.hypotheticalPnlWithoutAbort)} />
-                  <MetricCard label="Причини" value={String(Object.keys(earlyAbortSummary.reasonsDistribution || {}).length)} />
-                </section>
-                <section className="twoCol">
-                  <Panel title="Розподіл причин">
-                    <NamedBars items={objectEntries(earlyAbortSummary.reasonsDistribution)} countMode />
-                  </Panel>
-                  <Panel title="Усі early abort">
-                    <Table
-                      columns={["Symbol", "Actual", "Hypothetical", "Abort value", "MFE", "MAE", "Outcome", "Reasons"]}
-                      rows={earlyAborts.map((item) => [
-                        item.symbol,
-                        formatSignedUsd(item.actualAbortPnl),
-                        formatSignedUsd(item.hypotheticalPnlWithoutAbort),
-                        <span className={toneByNumber(item.abortValue)}>{formatSignedUsd(item.abortValue)}</span>,
-                        formatNumber(item.mfeBeforeAbort, 2),
-                        formatNumber(item.maeBeforeAbort, 2),
-                        item.outcomeAfterAbort,
-                        joinList(item.reasons)
-                      ])}
-                      emptyText="Early abort ще не було."
-                    />
-                  </Panel>
-                </section>
-              </>
-            ) : null}
-
-            {page === "Відхилені сигнали" ? (
-              <Panel title="Причини відмови">
-                <Table
-                  columns={["Time", "Symbol", "Direction", "Setup", "Reason", "Score", "RR", "Spread", "Depth", "Turnover", "Regime"]}
-                  rows={rejectedSignals.map((item) => [
-                    formatDateTime(item.timestamp),
-                    item.symbol,
-                    <SideBadge side={item.direction} />,
-                    item.setupType || "—",
-                    item.rejectionReason,
-                    formatNumber(item.score, 2),
-                    formatNumber(item.rr, 2),
-                    formatPercent(item.spreadPct),
-                    formatCompactUsd(item.depthUsd),
-                    formatCompactUsd(item.turnoverUsd),
-                    item.h1Regime || "—"
-                  ])}
-                  emptyText="Відхилених сигналів ще немає."
-                />
+              <Panel title="Fees over time">
+                <BarChart items={equity.feesOverTime || []} color="#f2cc60" currency />
               </Panel>
-            ) : null}
-
-            {page === "Аналітика" ? (
-              <section className="twoCol">
-                <Panel title="Ключові метрики">
-                  <dl className="definitionList">
-                    <MetricLine label="Realized PnL" value={formatSignedUsd(overview.realizedPnl)} />
-                    <MetricLine label="Unrealized PnL" value={formatSignedUsd(overview.unrealizedPnl)} />
-                    <MetricLine label="Profit factor" value={formatNumber(overview.profitFactor, 2)} />
-                    <MetricLine label="Average win" value={formatSignedUsd(overview.averageWin)} />
-                    <MetricLine label="Average loss" value={formatSignedUsd(overview.averageLoss)} />
-                    <MetricLine label="Expectancy" value={formatSignedUsd(overview.expectancy)} />
-                    <MetricLine label="Stop loss count" value={String(overview.stopLossCount ?? 0)} />
-                    <MetricLine label="Take profit count" value={String(overview.takeProfitCount ?? 0)} />
-                  </dl>
-                </Panel>
-                <Panel title="Найсвіжіші series">
-                  <dl className="definitionList">
-                    <MetricLine label="Остання equity point" value={formatUsd(lastPointValue(equity.equityCurve))} />
-                    <MetricLine label="Останній cumulative net PnL" value={formatSignedUsd(lastPointValue(equity.cumulativeNetPnl))} />
-                    <MetricLine label="Останній fee event" value={formatUsd(lastPointValue(equity.feesOverTime))} />
-                    <MetricLine label="К-сть trades by setup" value={String((equity.tradesBySetupType || []).length)} />
-                  </dl>
-                </Panel>
-              </section>
-            ) : null}
-
-            {page === "Налаштування" ? (
-              <Panel title="Read-only trading configuration">
-                <pre className="configBlock">{JSON.stringify(publicConfig, null, 2)}</pre>
+              <Panel title="PnL by exit reason">
+                <NamedBars items={equity.pnlByExitReason || []} />
               </Panel>
-            ) : null}
-
-            {page === "Стан системи" ? (
-              <section className="twoCol">
-                <Panel title="Системний статус">
-                  <div className="systemBanner">PAPER TRADING</div>
-                  <dl className="definitionList">
-                    <MetricLine label="Bot online" value={system.botOnline ? "ONLINE" : "OFFLINE"} />
-                    <MetricLine label="Database connected" value={system.databaseConnected ? "YES" : "NO"} />
-                    <MetricLine label="Binance WebSocket" value={system.binanceWebSocket?.status || "—"} />
-                    <MetricLine label="Bybit WebSocket" value={system.bybitWebSocket?.status || "—"} />
-                    <MetricLine label="Last market tick" value={formatDateTime(system.lastMarketTick)} />
-                    <MetricLine label="Last database write" value={formatDateTime(system.lastDatabaseWrite)} />
-                    <MetricLine label="API latency" value={state.latencyMs != null ? `${state.latencyMs} мс` : "—"} />
-                    <MetricLine label="Uptime" value={formatDuration(system.uptimeMs)} />
-                    <MetricLine label="Version" value={system.applicationVersion || "—"} />
-                    <MetricLine label="Paper mode" value={system.mode?.paperTrading ? "YES" : "NO"} />
-                    <MetricLine label="Live mode" value={system.mode?.liveTrading ? "YES" : "NO"} />
-                  </dl>
-                </Panel>
-                <Panel title="Health payload">
-                  <pre className="configBlock">{JSON.stringify(runtime.health || {}, null, 2)}</pre>
-                </Panel>
-              </section>
-            ) : null}
+              <Panel title="Early abort value">
+                <BarChart items={equity.earlyAbortValue || []} color="#ff8a65" currency />
+              </Panel>
+              <Panel title="Trades by setup type">
+                <NamedBars items={equity.tradesBySetupType || []} countMode />
+              </Panel>
+            </section>
           </>
-        )}
+        ) : null}
+
+        {page === "Відкриті позиції" ? (
+          <Panel title="Автооновлення кожні 5 секунд">
+            <Table
+              columns={["Symbol", "Side", "Entry", "Current", "Stop", "Take", "RR", "Net PnL", "MFE", "MAE", "Age", "Score", "H1 regime"]}
+              rows={positions.map((item) => [
+                item.symbol,
+                <SideBadge side={item.side} />,
+                formatPrice(item.entryPrice),
+                formatPrice(item.currentPrice),
+                formatPrice(item.stopPrice),
+                formatPrice(item.takePrice),
+                formatNumber(item.rr, 2),
+                <span className={toneByNumber(item.netPnl)}>{formatSignedUsd(item.netPnl)}</span>,
+                formatNumber(item.mfe, 2),
+                formatNumber(item.mae, 2),
+                formatDuration(item.positionAgeMs),
+                formatNumber(item.signalScore, 2),
+                item.h1Regime || "—"
+              ])}
+              emptyText="Відкритих позицій поки немає."
+            />
+          </Panel>
+        ) : null}
+
+        {page === "Кандидати" ? (
+          <div className="stack">
+            <Panel title="Активні candidates">
+              <Table
+                columns={["Symbol", "Direction", "Score", "Level", "Current", "Age", "Progress", "Flow", "Delta", "Imbalance", "Підтверджено", "Бракує", "RR", "Fees"]}
+                rows={candidates.map((item) => [
+                  item.symbol,
+                  <SideBadge side={item.direction} />,
+                  formatNumber(item.score, 2),
+                  formatLevel(item.level),
+                  formatPrice(item.currentPrice),
+                  formatDuration(item.candidateAgeMs),
+                  formatCandidateProgress(item.confirmationProgress),
+                  formatNumber(item.flow, 2),
+                  formatNumber(item.delta, 2),
+                  formatNumber(item.imbalance, 2),
+                  joinList(item.reasonsPassed),
+                  joinList(item.reasonsMissing),
+                  formatNumber(item.expectedRr, 2),
+                  formatUsd(item.expectedFees)
+                ])}
+                emptyText="Активних candidates зараз немає."
+              />
+            </Panel>
+            <Panel title="Останні candidates">
+              <Table
+                columns={["Symbol", "Status", "Direction", "Setup", "Regime", "RR", "Причина/стан"]}
+                rows={recentCandidates.map((item) => [
+                  item.symbol,
+                  item.status,
+                  <SideBadge side={item.direction} />,
+                  item.setupType || "—",
+                  item.h1Regime || "—",
+                  formatNumber(item.expectedRr, 2),
+                  joinList(item.reasonsMissing)
+                ])}
+                emptyText="Ще немає історії candidates."
+              />
+            </Panel>
+          </div>
+        ) : null}
+
+        {page === "Угоди" ? (
+          <Panel title="Останні paper trades">
+            <Table
+              columns={["Symbol", "Side", "Setup", "Entry", "Exit", "Gross", "Fees", "Net", "Exit reason", "MAE", "MFE", "Closed"]}
+              rows={trades.map((item) => [
+                item.symbol,
+                <SideBadge side={item.side} />,
+                item.setupType || "—",
+                formatPrice(item.entryPrice),
+                formatPrice(item.exitPrice),
+                formatSignedUsd(item.grossPnl),
+                formatUsd(item.fees),
+                <span className={toneByNumber(item.netPnl)}>{formatSignedUsd(item.netPnl)}</span>,
+                item.exitReason,
+                formatNumber(item.maeR, 2),
+                formatNumber(item.mfeR, 2),
+                formatDateTime(item.closedTimestamp)
+              ])}
+              emptyText="Угод ще немає."
+            />
+          </Panel>
+        ) : null}
+
+        {page === "Early abort" ? (
+          <>
+            <section className="cardGrid">
+              <MetricCard label="К-сть abort" value={String(earlyAbortSummary.total ?? 0)} />
+              <MetricCard label="Врятували гроші" value={String(earlyAbortSummary.savedMoneyCount ?? 0)} tone="good" />
+              <MetricCard label="Закрили майбутній TP" value={String(earlyAbortSummary.cutTpCount ?? 0)} tone="warn" />
+              <MetricCard label="Сумарний abort value" value={formatSignedUsd(earlyAbortSummary.totalAbortValue)} tone={toneByNumber(earlyAbortSummary.totalAbortValue)} />
+              <MetricCard label="Середній abort value" value={formatSignedUsd(earlyAbortSummary.averageAbortValue)} tone={toneByNumber(earlyAbortSummary.averageAbortValue)} />
+              <MetricCard label="Actual PnL" value={formatSignedUsd(earlyAbortSummary.actualPnl)} tone={toneByNumber(earlyAbortSummary.actualPnl)} />
+              <MetricCard label="Hypothetical PnL" value={formatSignedUsd(earlyAbortSummary.hypotheticalPnlWithoutAbort)} tone={toneByNumber(earlyAbortSummary.hypotheticalPnlWithoutAbort)} />
+              <MetricCard label="Причини" value={String(Object.keys(earlyAbortSummary.reasonsDistribution || {}).length)} />
+            </section>
+            <section className="twoCol">
+              <Panel title="Розподіл причин">
+                <NamedBars items={objectEntries(earlyAbortSummary.reasonsDistribution)} countMode />
+              </Panel>
+              <Panel title="Усі early abort">
+                <Table
+                  columns={["Symbol", "Actual", "Hypothetical", "Abort value", "MFE", "MAE", "Outcome", "Reasons"]}
+                  rows={earlyAborts.map((item) => [
+                    item.symbol,
+                    formatSignedUsd(item.actualAbortPnl),
+                    formatSignedUsd(item.hypotheticalPnlWithoutAbort),
+                    <span className={toneByNumber(item.abortValue)}>{formatSignedUsd(item.abortValue)}</span>,
+                    formatNumber(item.mfeBeforeAbort, 2),
+                    formatNumber(item.maeBeforeAbort, 2),
+                    item.outcomeAfterAbort,
+                    joinList(item.reasons)
+                  ])}
+                  emptyText="Early abort ще не було."
+                />
+              </Panel>
+            </section>
+          </>
+        ) : null}
+
+        {page === "Відхилені сигнали" ? (
+          <Panel title="Причини відмови">
+            <Table
+              columns={["Time", "Symbol", "Direction", "Setup", "Reason", "Score", "RR", "Spread", "Depth", "Turnover", "Regime"]}
+              rows={rejectedSignals.map((item) => [
+                formatDateTime(item.timestamp),
+                item.symbol,
+                <SideBadge side={item.direction} />,
+                item.setupType || "—",
+                item.rejectionReason,
+                formatNumber(item.score, 2),
+                formatNumber(item.rr, 2),
+                formatPercent(item.spreadPct),
+                formatCompactUsd(item.depthUsd),
+                formatCompactUsd(item.turnoverUsd),
+                item.h1Regime || "—"
+              ])}
+              emptyText="Відхилених сигналів ще немає."
+            />
+          </Panel>
+        ) : null}
+
+        {page === "Аналітика" ? (
+          <section className="twoCol">
+            <Panel title="Ключові метрики">
+              <dl className="definitionList">
+                <MetricLine label="Realized PnL" value={formatSignedUsd(overview.realizedPnl)} />
+                <MetricLine label="Unrealized PnL" value={formatSignedUsd(overview.unrealizedPnl)} />
+                <MetricLine label="Profit factor" value={formatNumber(overview.profitFactor, 2)} />
+                <MetricLine label="Average win" value={formatSignedUsd(overview.averageWin)} />
+                <MetricLine label="Average loss" value={formatSignedUsd(overview.averageLoss)} />
+                <MetricLine label="Expectancy" value={formatSignedUsd(overview.expectancy)} />
+                <MetricLine label="Stop loss count" value={String(overview.stopLossCount ?? 0)} />
+                <MetricLine label="Take profit count" value={String(overview.takeProfitCount ?? 0)} />
+              </dl>
+            </Panel>
+            <Panel title="Найсвіжіші series">
+              <dl className="definitionList">
+                <MetricLine label="Остання equity point" value={formatUsd(lastPointValue(equity.equityCurve))} />
+                <MetricLine label="Останній cumulative net PnL" value={formatSignedUsd(lastPointValue(equity.cumulativeNetPnl))} />
+                <MetricLine label="Останній fee event" value={formatUsd(lastPointValue(equity.feesOverTime))} />
+                <MetricLine label="К-сть trades by setup" value={String((equity.tradesBySetupType || []).length)} />
+              </dl>
+            </Panel>
+          </section>
+        ) : null}
+
+        {page === "Налаштування" ? (
+          <Panel title="Read-only trading configuration">
+            <pre className="configBlock">{JSON.stringify(publicConfig, null, 2)}</pre>
+          </Panel>
+        ) : null}
+
+        {page === "Стан системи" ? (
+          <section className="twoCol">
+            <Panel title="Системний статус">
+              <div className="systemBanner">PAPER TRADING</div>
+              <dl className="definitionList">
+                <MetricLine label="Bot online" value={system.botOnline ? "ONLINE" : "OFFLINE"} />
+                <MetricLine label="Database connected" value={system.databaseConnected ? "YES" : "NO"} />
+                <MetricLine label="Binance WebSocket" value={system.binanceWebSocket?.status || "—"} />
+                <MetricLine label="Bybit WebSocket" value={system.bybitWebSocket?.status || "—"} />
+                <MetricLine label="Last market tick" value={formatDateTime(system.lastMarketTick)} />
+                <MetricLine label="Last database write" value={formatDateTime(system.lastDatabaseWrite)} />
+                <MetricLine label="API latency" value={state.latencyMs != null ? `${state.latencyMs} мс` : "—"} />
+                <MetricLine label="Uptime" value={formatDuration(system.uptimeMs)} />
+                <MetricLine label="Version" value={system.applicationVersion || "—"} />
+                <MetricLine label="Paper mode" value={system.mode?.paperTrading ? "YES" : "NO"} />
+                <MetricLine label="Live mode" value={system.mode?.liveTrading ? "YES" : "NO"} />
+              </dl>
+            </Panel>
+            <Panel title="Health payload">
+              <pre className="configBlock">{JSON.stringify(runtime.health || {}, null, 2)}</pre>
+            </Panel>
+          </section>
+        ) : null}
       </main>
     </div>
-  );
-}
-
-function EmptyState() {
-  return (
-    <section className="emptyState">
-      <h3>Потрібен read-only token</h3>
-      <p>
-        Введіть локальний <code>DASHBOARD_READ_TOKEN</code>. Він зберігається тільки в
-        <code> sessionStorage</code> поточної сесії браузера й не вшивається в bundle.
-      </p>
-    </section>
   );
 }
 
