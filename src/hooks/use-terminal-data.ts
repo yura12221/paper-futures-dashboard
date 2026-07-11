@@ -26,7 +26,6 @@ export function useTerminalData() {
   const [marketMarkers, setMarketMarkers] = useState<MarketMarkersResponse | null>(null);
   const [selectedSignal, setSelectedSignal] = useState<SignalDetailResponse | null>(null);
   const [selectedTrade, setSelectedTrade] = useState<TradeDetailResponse | null>(null);
-  const [marketLoading, setMarketLoading] = useState<boolean>(true);
 
   useEffect(() => {
     let disposed = false;
@@ -43,8 +42,8 @@ export function useTerminalData() {
       }
     };
 
-    load();
-    const timer = window.setInterval(load, 5000);
+    void load();
+    const timer = window.setInterval(() => { void load(); }, 5000);
     return () => {
       disposed = true;
       window.clearInterval(timer);
@@ -63,7 +62,6 @@ export function useTerminalData() {
     let disposed = false;
 
     const loadMarket = async () => {
-      setMarketLoading(true);
       try {
         const [detail, candles, markers] = await Promise.all([
           fetchMarketDetail(selectedSymbol),
@@ -74,13 +72,13 @@ export function useTerminalData() {
         setMarketDetail(detail);
         setMarketCandles(candles);
         setMarketMarkers(markers);
-      } finally {
-        if (!disposed) setMarketLoading(false);
+      } catch {
+        if (disposed) return;
       }
     };
 
-    loadMarket();
-    const timer = window.setInterval(loadMarket, 3000);
+    void loadMarket();
+    const timer = window.setInterval(() => { void loadMarket(); }, 3000);
     return () => {
       disposed = true;
       window.clearInterval(timer);
@@ -121,7 +119,6 @@ export function useTerminalData() {
     marketMarkers,
     selectedSignal,
     selectedTrade,
-    marketLoading,
     selectSignal,
     selectTrade
   };

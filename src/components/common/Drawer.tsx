@@ -13,10 +13,13 @@ export function Drawer({
 }) {
   return (
     <div className={`drawer ${open ? "open" : ""}`} aria-hidden={!open}>
-      <div className="drawerBackdrop" onClick={onClose} />
+      <button type="button" className="drawerBackdrop" onClick={onClose} aria-label="Закрити панель" />
       <aside className="drawerPanel" role="dialog" aria-modal="true" aria-label={title}>
         <header className="drawerHeader">
-          <h3>{title}</h3>
+          <div>
+            <h3>{title}</h3>
+            <p>Read-only деталі без керування угодами.</p>
+          </div>
           <button type="button" className="ghostButton" onClick={onClose} aria-label="Закрити деталі">Закрити</button>
         </header>
         <div className="drawerBody">{children}</div>

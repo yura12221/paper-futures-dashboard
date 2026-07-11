@@ -19,11 +19,13 @@ import { EmptyState } from "../common/EmptyState";
 export function TrendChart({
   data,
   color,
-  currency = false
+  currency = false,
+  height = 260
 }: {
   data: PointValue[];
   color: string;
   currency?: boolean;
+  height?: number;
 }) {
   if (!data.length) {
     return <EmptyState title="Немає серії" description="Telemetry ще не накопичила достатньо точок для цього графіка." />;
@@ -33,8 +35,8 @@ export function TrendChart({
     label: formatDateTime(item.timestamp, true)
   }));
   return (
-    <div className="chartBox">
-      <ResponsiveContainer width="100%" height={260}>
+    <div className="chartBox" style={{ height }}>
+      <ResponsiveContainer width="100%" height="100%">
         <LineChart data={points}>
           <CartesianGrid stroke="rgba(118,141,163,0.10)" />
           <XAxis dataKey="label" hide />
@@ -55,17 +57,19 @@ export function TrendChart({
 
 export function DistributionBars({
   data,
-  currency = false
+  currency = false,
+  height = 280
 }: {
   data: NamedValue[];
   currency?: boolean;
+  height?: number;
 }) {
   if (!data.length) {
     return <EmptyState title="Немає розподілу" description="У поточному циклі поки немає даних для побудови розподілу." />;
   }
   return (
-    <div className="chartBox">
-      <ResponsiveContainer width="100%" height={280}>
+    <div className="chartBox" style={{ height }}>
+      <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data}>
           <CartesianGrid stroke="rgba(118,141,163,0.10)" />
           <XAxis dataKey="name" tick={{ fill: "#9bb1c7", fontSize: 12 }} />
@@ -92,20 +96,22 @@ export function ComparisonChart({
   firstKey,
   secondKey,
   firstColor,
-  secondColor
+  secondColor,
+  height = 280
 }: {
   data: Array<Record<string, number | string>>;
   firstKey: string;
   secondKey: string;
   firstColor: string;
   secondColor: string;
+  height?: number;
 }) {
   if (!data.length) {
     return <EmptyState title="Немає порівняння" description="Недостатньо даних для побудови comparative chart." />;
   }
   return (
-    <div className="chartBox">
-      <ResponsiveContainer width="100%" height={280}>
+    <div className="chartBox" style={{ height }}>
+      <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data}>
           <CartesianGrid stroke="rgba(118,141,163,0.10)" />
           <XAxis dataKey="name" tick={{ fill: "#9bb1c7", fontSize: 12 }} />

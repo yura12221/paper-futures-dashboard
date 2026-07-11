@@ -56,6 +56,20 @@ export function formatDateTime(value: number | null | undefined, short = false):
   }).format(new Date(value));
 }
 
+export function formatRelativeTime(value: number | null | undefined, now = Date.now()): string {
+  if (!value) return "—";
+  const deltaMs = Math.max(0, now - value);
+  const seconds = Math.floor(deltaMs / 1000);
+  if (seconds < 10) return "щойно";
+  if (seconds < 60) return `${seconds} с тому`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} хв тому`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} год тому`;
+  const days = Math.floor(hours / 24);
+  return `${days} д тому`;
+}
+
 export function formatDuration(value: number | null | undefined): string {
   if (!value) return "—";
   const totalSeconds = Math.floor(value / 1000);
@@ -88,4 +102,18 @@ export function compactStatusLabel(value: string | null | undefined): string {
 
 export function explainMetric(label: string, text: string): string {
   return `${label}: ${text}`;
+}
+
+export function humanizeKey(value: string | null | undefined): string {
+  if (!value) return "—";
+  return value
+    .replaceAll(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+export function formatLatency(value: number | null | undefined): string {
+  if (value == null || Number.isNaN(value)) return "—";
+  return `${Math.round(value)} мс`;
 }

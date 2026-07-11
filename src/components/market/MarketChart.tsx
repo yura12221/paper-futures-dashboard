@@ -27,6 +27,34 @@ type HoverState = {
   time: number | null;
 };
 
+type NormalizedCandle = {
+  time: Time;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+};
+
+function normalizeEpochSeconds(value: number | null | undefined): number | null {
+  if (!value) return null;
+  return value > 1_000_000_000_000 ? Math.floor(value / 1000) : Math.floor(value);
+}
+
+function nearestIndex(values: number[], target: number): number {
+  if (!values.length) return 0;
+  let bestIndex = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < values.length; index += 1) {
+    const distance = Math.abs(values[index] - target);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = index;
+    }
+  }
+  return bestIndex;
+}
+
 export function MarketChart({
   candles,
   markers,
@@ -41,8 +69,8 @@ export function MarketChart({
   visibleLayers: Record<MarketLayer, boolean>;
   signalDetail: SignalDetailResponse | null;
   tradeDetail: TradeDetailResponse | null;
-  onSelectSignal: (signalId: string) => void;
-  onSelectTrade: (tradeId: string) => void;
+  onSelectSignal: (signalId: string | null) => void;
+  onSelectTrade: (tradeId: string | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -50,23 +78,45 @@ export function MarketChart({
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const markerPluginRef = useRef<ReturnType<typeof createSeriesMarkers<Time>> | null>(null);
   const levelLinesRef = useRef<IPriceLine[]>([]);
+  const selectionLinesRef = useRef<IPriceLine[]>([]);
+  const latestChartMarkersRef = useRef<ReturnType<typeof createChartMarkers>>([]);
+  const previousCandlesRef = useRef<NormalizedCandle[]>([]);
+  const previousSymbolRef = useRef<string | null>(null);
+  const onSelectSignalRef = useRef(onSelectSignal);
+  const onSelectTradeRef = useRef(onSelectTrade);
   const [hoveredMarker, setHoveredMarker] = useState<HoverState | null>(null);
 
+  onSelectSignalRef.current = onSelectSignal;
+  onSelectTradeRef.current = onSelectTrade;
+
   const chartMarkers = useMemo(
-    () => (markers ? createChartMarkers(markers, visibleLayers) : []),
-    [markers, visibleLayers]
+    () => (markers ? createChartMarkers(markers, visibleLayers, { signalId: signalDetail?.id, tradeId: tradeDetail?.id }) : []),
+    [markers, signalDetail?.id, tradeDetail?.id, visibleLayers]
+  );
+  latestChartMarkersRef.current = chartMarkers;
+
+  const normalizedCandles = useMemo<NormalizedCandle[]>(
+    () => (candles?.candles || []).map((item) => ({
+      time: item.time as Time,
+      open: item.open,
+      high: item.high,
+      low: item.low,
+      close: item.close,
+      volume: item.volume
+    })),
+    [candles]
   );
 
   useEffect(() => {
     if (!containerRef.current) return undefined;
     const chart = createChart(containerRef.current, {
       layout: {
-        background: { type: ColorType.Solid, color: "#08111b" },
+        background: { type: ColorType.Solid, color: "#0b1220" },
         textColor: "#d6e4f0",
         attributionLogo: false
       },
       grid: {
-        vertLines: { color: "rgba(118, 141, 163, 0.08)" },
+        vertLines: { color: "rgba(118, 141, 163, 0.06)" },
         horzLines: { color: "rgba(118, 141, 163, 0.08)" }
       },
       rightPriceScale: {
@@ -95,6 +145,7 @@ export function MarketChart({
       priceScaleId: "volume",
       color: "#2f6fed"
     });
+
     volumeSeries.priceScale().applyOptions({
       scaleMargins: {
         top: 0.82,
@@ -109,8 +160,9 @@ export function MarketChart({
 
     const handleResize = () => {
       if (!containerRef.current) return;
-      chart.applyOptions({ width: containerRef.current.clientWidth, height: 520 });
+      chart.applyOptions({ width: containerRef.current.clientWidth, height: 560 });
     };
+
     handleResize();
     window.addEventListener("resize", handleResize);
 
@@ -119,11 +171,13 @@ export function MarketChart({
         setHoveredMarker(null);
         return;
       }
-      const matched = chartMarkers.find((item) => item.time === event.time);
+
+      const matched = latestChartMarkersRef.current.find((item) => item.time === event.time);
       if (!matched) {
         setHoveredMarker(null);
         return;
       }
+
       setHoveredMarker({
         markerId: matched.payload.linkedTradeId || matched.payload.linkedSignalId || matched.id,
         text: matched.text,
@@ -134,13 +188,16 @@ export function MarketChart({
 
     chart.subscribeClick((event) => {
       if (!event.time) return;
-      const matched = chartMarkers.find((item) => item.time === event.time);
+
+      const matched = latestChartMarkersRef.current.find((item) => item.time === event.time);
       if (!matched) return;
+
       if (matched.payload.linkedTradeId) {
-        onSelectTrade(matched.payload.linkedTradeId);
+        onSelectTradeRef.current(matched.payload.linkedTradeId);
       } else if (matched.payload.linkedSignalId) {
-        onSelectSignal(matched.payload.linkedSignalId);
+        onSelectSignalRef.current(matched.payload.linkedSignalId);
       }
+
       setHoveredMarker({
         markerId: matched.payload.linkedTradeId || matched.payload.linkedSignalId || matched.id,
         text: matched.text,
@@ -157,25 +214,52 @@ export function MarketChart({
       volumeSeriesRef.current = null;
       markerPluginRef.current = null;
     };
-  }, [chartMarkers, onSelectSignal, onSelectTrade]);
+  }, []);
 
   useEffect(() => {
-    if (!candles || !candleSeriesRef.current || !volumeSeriesRef.current) return;
-    candleSeriesRef.current.setData(
-      candles.candles.map((item) => ({
-        ...item,
-        time: item.time as Time
-      }))
-    );
-    volumeSeriesRef.current.setData(
-      candles.candles.map((item) => ({
-        time: item.time as Time,
-        value: item.volume,
-        color: item.close >= item.open ? "rgba(44,182,125,0.38)" : "rgba(239,83,80,0.38)"
-      }))
-    );
-    chartRef.current?.timeScale().fitContent();
-  }, [candles]);
+    if (!normalizedCandles.length || !candleSeriesRef.current || !volumeSeriesRef.current || !candles) return;
+
+    const volumeData = normalizedCandles.map((item) => ({
+      time: item.time,
+      value: item.volume,
+      color: item.close >= item.open ? "rgba(44,182,125,0.34)" : "rgba(239,83,80,0.34)"
+    }));
+
+    const previous = previousCandlesRef.current;
+    const symbolChanged = previousSymbolRef.current !== candles.symbol;
+
+    if (!previous.length || symbolChanged) {
+      candleSeriesRef.current.setData(normalizedCandles);
+      volumeSeriesRef.current.setData(volumeData);
+      chartRef.current?.timeScale().fitContent();
+    } else {
+      const previousLast = previous[previous.length - 1];
+      const nextLast = normalizedCandles[normalizedCandles.length - 1];
+      const appended = normalizedCandles.length === previous.length + 1
+        && previousLast?.time === normalizedCandles[normalizedCandles.length - 2]?.time;
+      const updatedOnly = normalizedCandles.length === previous.length && previousLast?.time === nextLast?.time;
+
+      if (updatedOnly && nextLast) {
+        candleSeriesRef.current.update(nextLast);
+        volumeSeriesRef.current.update(volumeData[volumeData.length - 1]);
+      } else if (appended && nextLast) {
+        const previousTail = normalizedCandles[normalizedCandles.length - 2];
+        const previousVolumeTail = volumeData[volumeData.length - 2];
+        if (previousTail && previousVolumeTail) {
+          candleSeriesRef.current.update(previousTail);
+          volumeSeriesRef.current.update(previousVolumeTail);
+        }
+        candleSeriesRef.current.update(nextLast);
+        volumeSeriesRef.current.update(volumeData[volumeData.length - 1]);
+      } else {
+        candleSeriesRef.current.setData(normalizedCandles);
+        volumeSeriesRef.current.setData(volumeData);
+      }
+    }
+
+    previousCandlesRef.current = normalizedCandles;
+    previousSymbolRef.current = candles.symbol;
+  }, [candles, normalizedCandles]);
 
   useEffect(() => {
     if (!markerPluginRef.current) return;
@@ -183,8 +267,14 @@ export function MarketChart({
   }, [chartMarkers]);
 
   useEffect(() => {
+    if (!volumeSeriesRef.current) return;
+    volumeSeriesRef.current.applyOptions({ visible: visibleLayers.volume });
+  }, [visibleLayers.volume]);
+
+  useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     if (!candleSeries || !markers) return;
+
     for (const line of levelLinesRef.current) {
       candleSeries.removePriceLine(line);
     }
@@ -194,7 +284,7 @@ export function MarketChart({
       for (const level of markers.supportResistance) {
         const line = candleSeries.createPriceLine({
           price: level.price,
-          color: level.type === "support" ? "rgba(44,182,125,0.6)" : "rgba(239,83,80,0.6)",
+          color: level.type === "support" ? "rgba(44,182,125,0.55)" : "rgba(239,83,80,0.55)",
           lineStyle: LineStyle.Dashed,
           lineWidth: 1,
           axisLabelVisible: true,
@@ -231,7 +321,68 @@ export function MarketChart({
         levelLinesRef.current.push(line);
       }
     }
-  }, [markers, visibleLayers]);
+  }, [markers, visibleLayers.liquidity, visibleLayers.supportResistance, visibleLayers.walls]);
+
+  useEffect(() => {
+    const candleSeries = candleSeriesRef.current;
+    if (!candleSeries) return;
+
+    for (const line of selectionLinesRef.current) {
+      candleSeries.removePriceLine(line);
+    }
+    selectionLinesRef.current = [];
+
+    const payload = tradeDetail || signalDetail;
+    if (!payload) return;
+
+    const addLine = (
+      price: number | null | undefined,
+      color: string,
+      title: string,
+      style = LineStyle.Solid
+    ) => {
+      if (price == null) return;
+      const line = candleSeries.createPriceLine({
+        price,
+        color,
+        lineStyle: style,
+        lineWidth: 1,
+        axisLabelVisible: true,
+        title
+      });
+      selectionLinesRef.current.push(line);
+    };
+
+    addLine(payload.entryPrice, "rgba(124, 199, 255, 0.8)", "ENTRY");
+    addLine(payload.stopPrice, "rgba(239, 83, 80, 0.72)", "STOP", LineStyle.Dashed);
+    addLine(tradeDetail ? tradeDetail.takePrice : signalDetail?.targetPrice, "rgba(44, 182, 125, 0.72)", "TARGET", LineStyle.Dashed);
+    if (tradeDetail) {
+      addLine(tradeDetail.exitPrice, "rgba(149, 170, 192, 0.72)", "EXIT", LineStyle.Dotted);
+    }
+  }, [signalDetail, tradeDetail]);
+
+  useEffect(() => {
+    if (!candles?.candles.length || !chartRef.current) return;
+    const focusTime = tradeDetail
+      ? normalizeEpochSeconds(tradeDetail.openedTimestamp)
+      : normalizeEpochSeconds(signalDetail?.timestamp);
+    if (!focusTime) return;
+
+    const times = candles.candles.map((item) => item.time);
+    const startTime = tradeDetail
+      ? normalizeEpochSeconds(tradeDetail.timeline.find((item) => item.timestamp)?.timestamp) ?? focusTime
+      : focusTime;
+    const endTime = tradeDetail
+      ? normalizeEpochSeconds(tradeDetail.closedTimestamp) ?? focusTime
+      : focusTime;
+
+    const fromIndex = nearestIndex(times, startTime);
+    const toIndex = nearestIndex(times, endTime);
+    chartRef.current.timeScale().setVisibleLogicalRange({
+      from: Math.max(0, fromIndex - 18),
+      to: Math.min(times.length + 8, toIndex + 22)
+    });
+  }, [candles, signalDetail, tradeDetail]);
 
   const detail = tradeDetail || signalDetail;
 

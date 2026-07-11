@@ -1,8 +1,21 @@
-import { formatCurrency, formatNumber, formatPercent, formatPrice, joinReasons } from "../../lib/formatters";
+import {
+  formatCurrency,
+  formatDateTime,
+  formatDuration,
+  formatNumber,
+  formatPercent,
+  formatPrice,
+  formatSignedCurrency,
+  humanizeKey
+} from "../../lib/formatters";
 import type { SignalDetailResponse, TradeDetailResponse } from "../../types/telemetry";
 import { Badge } from "../common/Badge";
 import { EmptyState } from "../common/EmptyState";
 import { Panel } from "../common/Panel";
+
+type ReasonPayload = SignalDetailResponse & {
+  timeline?: Array<{ label: string; timestamp: number | null; price: number | null }>;
+};
 
 export function SignalReasonPanel({
   signal,
@@ -17,100 +30,202 @@ export function SignalReasonPanel({
       <Panel title="Причина входу" subtitle="Виберіть сигнал, candidate або угоду на графіку чи в таблиці.">
         <EmptyState
           title="Нічого не вибрано"
-          description="Панель покаже логіку входу, математику, confirmations і деталі виходу."
+          description="Панель покаже людське резюме входу, checklist підтверджень, ризик і таймлайн угоди."
         />
       </Panel>
     );
   }
 
-  const isTrade = Boolean(trade);
+  const narrative = buildNarrative(payload);
+  const neutralFactors = payload.missingReasons.length ? payload.missingReasons : [
+    payload.volumeSpike ? "Volume spike був присутній" : "Whale confirmation відсутнє",
+    payload.h1Regime ? `H1 regime: ${payload.h1Regime}` : "H1 regime нейтральний"
+  ];
+
   return (
     <Panel
       title={`${payload.symbol} — ${payload.side.toUpperCase()} — Score ${formatNumber(payload.score, 2)}`}
-      subtitle={payload.explanation}
-      actions={<Badge tone={payload.side === "long" ? "positive" : "negative"}>{payload.setupType || payload.kind}</Badge>}
+      subtitle={payload.setupType || payload.kind}
+      actions={<Badge tone={payload.side === "long" ? "positive" : "negative"}>{payload.side === "long" ? "LONG" : "SHORT"}</Badge>}
     >
       <div className="detailStack">
         <section className="detailSection">
-          <h4>Підтвердження</h4>
-          <ul className="detailList">
-            {payload.reasons.map((item: string) => <li key={item}>{item}</li>)}
-          </ul>
+          <h4>Основна теза</h4>
+          <p className="detailLead">{narrative}</p>
         </section>
+
         <section className="detailSection">
-          <h4>Нейтральні або не пройдені умови</h4>
-          <p>{joinReasons(payload.missingReasons)}</p>
+          <h4>Підтвердження</h4>
+          <div className="checkList">
+            {payload.reasons.map((item) => (
+              <div key={item} className="checkItem positive">
+                <span aria-hidden="true">✓</span>
+                <div>
+                  <strong>{item}</strong>
+                  <p>Підтвердження було присутнє в момент входу або підтвердження candidate.</p>
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
-        <section className="detailSection detailGrid">
-          <Metric label="Entry" value={formatPrice(payload.entryPrice)} hint="Планова або фактична ціна входу." />
-          <Metric label="Stop" value={formatPrice(payload.stopPrice)} hint="Рівень інвалідації сетапу." />
-          <Metric label="Take" value={formatPrice(payload.targetPrice)} hint="Структурна ціль або тейк-профіт." />
-          <Metric
-            label="Stop %"
-            value={formatPercent((payload.math?.stopPercent || 0) / 100)}
-            hint="Відстань до стопа від entry."
-          />
-          <Metric
-            label="Take %"
-            value={formatPercent((payload.math?.takePercent || 0) / 100)}
-            hint="Відстань до тейку від entry."
-          />
-          <Metric label="R:R" value={formatNumber(payload.rr, 2)} hint="Співвідношення reward до risk." />
-          <Metric label="Risk" value={formatCurrency(payload.riskUsd)} hint="Максимальний ризик на угоду." />
-          <Metric
-            label="Notional"
-            value={formatCurrency(payload.positionNotionalUsd)}
-            hint="Номінал позиції з урахуванням ліміту ризику."
-          />
-          <Metric
-            label="Fees"
-            value={formatCurrency(payload.expectedFeeUsd)}
-            hint="Очікувана або фактична round-trip комісія."
-          />
-          <Metric
-            label="Expected reward"
-            value={formatCurrency(payload.math?.expectedNetRewardUsd)}
-            hint="Очікувана чиста нагорода після витрат."
-          />
+
+        <section className="detailSection">
+          <h4>Нейтральні фактори</h4>
+          <div className="checkList">
+            {neutralFactors.map((item) => (
+              <div key={item} className="checkItem neutral">
+                <span aria-hidden="true">•</span>
+                <div>
+                  <strong>{item}</strong>
+                  <p>Це не скасувало вхід, але не дало додаткового бонусу до впевненості.</p>
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
-        <section className="detailSection detailGrid">
-          <Metric label="Flow" value={formatNumber(payload.flow?.flowScore, 2)} hint="Зведений напрямок мікропотоку." />
-          <Metric label="Delta" value={formatNumber(payload.delta, 2)} hint="Cumulative trade delta в момент входу." />
-          <Metric label="Imbalance" value={formatNumber(payload.imbalance, 2)} hint="Order-book imbalance для обраного напрямку." />
-          <Metric label="Turnover" value={formatCurrency(payload.turnoverUsd, 0)} hint="24h turnover для оцінки ліквідності." />
-          <Metric label="Spread" value={formatPercent(payload.spreadPct)} hint="Поточний spread на вході." />
-          <Metric label="Depth" value={formatCurrency(payload.depthUsd, 0)} hint="Сумарна доступна глибина стакана." />
-          <Metric
-            label="Wall quality"
-            value={formatNumber(payload.wallQuality, 2)}
-            hint="Якість supporting/opposing wall з урахуванням persistence."
-          />
-          <Metric label="Regime" value={payload.h1Regime || "—"} hint="H1 market regime для сетапу." />
-          <Metric
-            label="Рівень"
-            value={payload.supportResistanceLevel ? `${formatPrice(payload.supportResistanceLevel.price)} (${payload.supportResistanceLevel.type})` : "—"}
-            hint="Support/Resistance, від якого будувався сигнал."
-          />
-          <Metric label="Volume spike" value={payload.volumeSpike ? "Так" : "Ні"} hint="Чи був volume spike bonus у момент входу." />
+
+        <section className="detailSection">
+          <h4>Ризик</h4>
+          <div className="detailGrid">
+            <Metric label="Entry" value={formatPrice(payload.entryPrice)} hint="Точка входу в сетап." />
+            <Metric label="Stop" value={formatPrice(payload.stopPrice)} hint="Рівень, де сетап вважається зламаним." />
+            <Metric label="Target" value={formatPrice(payload.targetPrice)} hint="Структурна ціль або take profit." />
+            <Metric label="RR" value={formatNumber(payload.rr, 2)} hint="Співвідношення reward до risk." />
+            <Metric label="Risk USD" value={formatCurrency(payload.riskUsd ?? payload.math?.riskUsd)} hint="Максимум, який бот готовий втратити на цій угоді." />
+            <Metric label="Notional" value={formatCurrency(payload.positionNotionalUsd ?? payload.math?.notionalUsd)} hint="Розмір позиції з урахуванням ліміту ризику." />
+            <Metric label="Fees" value={formatCurrency(payload.expectedFeeUsd ?? payload.math?.feesUsd)} hint="Очікувані або фактичні round-trip комісії." />
+            <Metric label="Expected net reward" value={formatCurrency(payload.math?.expectedNetRewardUsd)} hint="Очікувана винагорода після fees." />
+          </div>
         </section>
-        {isTrade && trade ? (
-          <section className="detailSection detailGrid">
-            <Metric label="Exit reason" value={trade.exitReason || "—"} hint="Причина закриття угоди." />
-            <Metric label="Gross PnL" value={formatCurrency(trade.grossPnl)} hint="Результат до fees і slippage." />
-            <Metric label="Net PnL" value={formatCurrency(trade.netPnl)} hint="Результат після всіх витрат." />
-            <Metric
-              label="MFE / MAE"
-              value={`${formatNumber(trade.mfeR, 2)} / ${formatNumber(trade.maeR, 2)}`}
-              hint="Максимальний favorable і adverse excursion у R."
-            />
+
+        {"exit" in payload && payload.exit ? (
+          <section className="detailSection">
+            <h4>Вихід</h4>
+            <div className="detailGrid">
+              <Metric label="Exit reason" value={humanizeKey(payload.exit.exitReason)} hint="Причина фактичного виходу з позиції." />
+              <Metric label="Gross PnL" value={formatSignedCurrency(payload.exit.grossPnl)} hint="Результат до fees і slippage." />
+              <Metric label="Net PnL" value={formatSignedCurrency(payload.exit.netPnl)} hint="Кінцевий результат після всіх витрат." />
+              <Metric label="MFE / MAE" value={`${formatNumber(payload.exit.mfeR, 2)}R / ${formatNumber(payload.exit.maeR, 2)}R`} hint="Максимальний favorable та adverse excursion у R." />
+            </div>
           </section>
         ) : null}
+
+        {trade ? (
+          <section className="detailSection">
+            <h4>Trade timeline</h4>
+            <div className="timeline">
+              {buildTimeline(trade).map((item) => (
+                <div key={`${item.label}-${item.timestamp ?? "na"}`} className="timelineItem">
+                  <div className="timelineDot" />
+                  <div>
+                    <strong>{item.title}</strong>
+                    <p>{item.description}</p>
+                    <span>{formatDateTime(item.timestamp)} · {formatPrice(item.price)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        <details className="rawDataSection">
+          <summary>Сирі дані</summary>
+          <div className="detailGrid">
+            <Metric label="Flow score" value={formatNumber(payload.flow?.flowScore, 2)} hint="Зведений напрямок мікропотоку в точці входу." />
+            <Metric label="Delta" value={formatNumber(payload.delta, 2)} hint="Trade delta біля моменту входу." />
+            <Metric label="Imbalance" value={formatNumber(payload.imbalance, 2)} hint="Order-book imbalance по напряму угоди." />
+            <Metric label="Spread" value={formatPercent(payload.spreadPct)} hint="Поточний spread на момент рішення." />
+            <Metric label="Depth" value={formatCurrency(payload.depthUsd, 0)} hint="Ліквідність у стакані навколо входу." />
+            <Metric label="Wall quality" value={formatNumber(payload.wallQuality, 2)} hint="Стійкість та корисність supporting/opposing walls." />
+            <Metric label="Turnover" value={formatCurrency(payload.turnoverUsd, 0)} hint="24h оборот інструмента." />
+            <Metric
+              label="Level"
+              value={payload.supportResistanceLevel ? `${formatPrice(payload.supportResistanceLevel.price)} (${payload.supportResistanceLevel.type})` : "—"}
+              hint="Рівень, навколо якого будувався сетап."
+            />
+          </div>
+        </details>
       </div>
     </Panel>
   );
 }
 
-function normalizeTradePayload(trade: TradeDetailResponse): SignalDetailResponse {
+function buildNarrative(payload: SignalDetailResponse): string {
+  if (payload.explanation) {
+    return payload.explanation;
+  }
+
+  const sideText = payload.side === "long" ? "Long" : "Short";
+  const levelText = payload.supportResistanceLevel
+    ? `${payload.supportResistanceLevel.type} ${formatPrice(payload.supportResistanceLevel.price)}`
+    : "структурного рівня";
+  const flowText = payload.flow?.flowScore != null
+    ? `flow ${formatNumber(payload.flow.flowScore, 2)}`
+    : "нейтрального flow";
+
+  return `${sideText} від ${levelText}: ринок дав ознаки поглинання, ${flowText}, а до цілі залишався простір для RR ${formatNumber(payload.rr, 2)}.`;
+}
+
+function buildTimeline(trade: TradeDetailResponse): Array<{
+  label: string;
+  title: string;
+  timestamp: number | null;
+  price: number | null;
+  description: string;
+}> {
+  const base = trade.timeline.map((item) => ({
+    label: item.label,
+    title: humanizeTimelineLabel(item.label),
+    timestamp: item.timestamp,
+    price: item.price,
+    description: describeTimelineItem(item.label, trade)
+  }));
+
+  return base.length ? base : [
+    {
+      label: "entry",
+      title: "Entry",
+      timestamp: trade.openedTimestamp,
+      price: trade.entryPrice,
+      description: trade.entryReason || "Позиція була відкрита за виконаним сетапом."
+    },
+    {
+      label: "exit",
+      title: "Exit",
+      timestamp: trade.closedTimestamp,
+      price: trade.exitPrice,
+      description: trade.exitReason || "Позиція була закрита."
+    }
+  ];
+}
+
+function humanizeTimelineLabel(value: string): string {
+  const normalized = value.toLowerCase();
+  if (normalized.includes("candidate")) return "Candidate created";
+  if (normalized.includes("structure")) return "Structure confirmed";
+  if (normalized.includes("flow")) return "Flow confirmed";
+  if (normalized.includes("entry")) return "Entry";
+  if (normalized.includes("favorable")) return "Maximum favorable excursion";
+  if (normalized.includes("adverse")) return "Maximum adverse excursion";
+  if (normalized.includes("exit")) return "Exit";
+  if (normalized.includes("abort")) return "Early abort";
+  return humanizeKey(value);
+}
+
+function describeTimelineItem(label: string, trade: TradeDetailResponse): string {
+  const normalized = label.toLowerCase();
+  if (normalized.includes("candidate")) return trade.entryReason || "Сигнал був створений і перейшов до підтвердження.";
+  if (normalized.includes("structure")) return "Структура залишалась валідною біля ключового рівня.";
+  if (normalized.includes("flow")) return `Flow ${formatNumber(trade.flow?.flowScore, 2)} і delta ${formatNumber(trade.delta, 2)} підтримали вхід.`;
+  if (normalized.includes("entry")) return `Вхід у позицію з RR ${formatNumber(trade.rr, 2)} і score ${formatNumber(trade.score, 2)}.`;
+  if (normalized.includes("favorable")) return `Максимальний MFE досягнув ${formatNumber(trade.mfeR, 2)}R.`;
+  if (normalized.includes("adverse")) return `Максимальний MAE досягнув ${formatNumber(trade.maeR, 2)}R.`;
+  if (normalized.includes("abort")) return `Early abort із результатом ${formatSignedCurrency(trade.actualAbortPnl)} та hypothetical ${formatSignedCurrency(trade.hypotheticalWithoutAbortPnl)}.`;
+  if (normalized.includes("exit")) return `${humanizeKey(trade.exitReason)} · ${formatSignedCurrency(trade.netPnl)} за ${formatDuration(trade.durationMs)}.`;
+  return humanizeKey(label);
+}
+
+function normalizeTradePayload(trade: TradeDetailResponse): ReasonPayload {
   const stopPercent = trade.entryPrice && trade.stopPrice
     ? Math.abs((trade.entryPrice - trade.stopPrice) / trade.entryPrice) * 100
     : 0;
@@ -177,7 +292,8 @@ function normalizeTradePayload(trade: TradeDetailResponse): SignalDetailResponse
       earlyAbortReasons: trade.exitReasons,
       hypotheticalWithoutAbortPnl: trade.hypotheticalWithoutAbortPnl,
       abortValue: trade.abortValue
-    }
+    },
+    timeline: trade.timeline
   };
 }
 

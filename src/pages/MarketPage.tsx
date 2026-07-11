@@ -3,7 +3,16 @@ import { Panel } from "../components/common/Panel";
 import { MarketChart } from "../components/market/MarketChart";
 import { SignalReasonPanel } from "../components/market/SignalReasonPanel";
 import { Badge } from "../components/common/Badge";
-import { formatCompactCurrency, formatNumber, formatPercent, formatPrice } from "../lib/formatters";
+import { Drawer } from "../components/common/Drawer";
+import { EmptyState } from "../components/common/EmptyState";
+import { useMediaQuery } from "../hooks/use-media-query";
+import {
+  formatCompactCurrency,
+  formatNumber,
+  formatPercent,
+  formatPrice,
+  humanizeKey
+} from "../lib/formatters";
 import type {
   MarketCandlesResponse,
   MarketDetailResponse,
@@ -23,11 +32,20 @@ const filters = [
   { id: "shadow", label: "Shadow" }
 ] as const;
 
-const layers: MarketLayer[] = ["entries", "exits", "supportResistance", "liquidity", "walls", "candidates", "rejected", "volume"];
+const groupedLayers: Array<{ id: string; label: string; layers: MarketLayer[] }> = [
+  { id: "trades", label: "Trades", layers: ["entries", "exits"] },
+  { id: "candidates", label: "Candidates", layers: ["candidates"] },
+  { id: "rejected", label: "Rejected", layers: ["rejected"] },
+  { id: "levels", label: "Levels", layers: ["supportResistance"] },
+  { id: "liquidity", label: "Liquidity", layers: ["liquidity"] },
+  { id: "walls", label: "Walls", layers: ["walls"] },
+  { id: "volume", label: "Volume", layers: ["volume"] }
+];
 
 export function MarketPage({
   markets,
   selectedSymbol,
+  selectedMarket,
   onSelectSymbol,
   marketDetail,
   marketCandles,
@@ -39,25 +57,29 @@ export function MarketPage({
 }: {
   markets: MarketListItem[];
   selectedSymbol: string;
+  selectedMarket: MarketListItem | null;
   onSelectSymbol: (symbol: string) => void;
   marketDetail: MarketDetailResponse | null;
   marketCandles: MarketCandlesResponse | null;
   marketMarkers: MarketMarkersResponse | null;
   selectedSignal: SignalDetailResponse | null;
   selectedTrade: TradeDetailResponse | null;
-  onSelectSignal: (signalId: string) => void;
-  onSelectTrade: (tradeId: string) => void;
+  onSelectSignal: (signalId: string | null) => void;
+  onSelectTrade: (tradeId: string | null) => void;
 }) {
+  const isCompact = useMediaQuery("(max-width: 1180px)");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<string>("all");
+  const [marketListOpen, setMarketListOpen] = useState(false);
+  const [detailCollapsed, setDetailCollapsed] = useState(false);
   const [visibleLayers, setVisibleLayers] = useState<Record<MarketLayer, boolean>>({
     entries: true,
     exits: true,
     supportResistance: true,
-    liquidity: true,
-    walls: true,
+    liquidity: false,
+    walls: false,
     candidates: true,
-    rejected: true,
+    rejected: false,
     volume: true
   });
 
@@ -74,108 +96,179 @@ export function MarketPage({
     [filter, markets, query]
   );
 
-  return (
-    <div className="marketLayout">
-      <aside className="marketListPanel">
-        <div className="marketFilters">
-          <input
-            type="search"
-            placeholder="Пошук символу"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            aria-label="Пошук символу"
-          />
-          <div className="segmented">
-            {filters.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={filter === item.id ? "active" : ""}
-                onClick={() => setFilter(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="marketRows">
-          {visibleMarkets.map((item) => (
+  const statusTone = selectedMarket?.hasPosition ? "info" : selectedMarket?.hasCandidate ? "warning" : "neutral";
+
+  const listContent = (
+    <>
+      <div className="marketFilters">
+        <input
+          type="search"
+          placeholder="Пошук символу"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          aria-label="Пошук символу"
+        />
+        <div className="segmented">
+          {filters.map((item) => (
             <button
-              key={item.symbol}
+              key={item.id}
               type="button"
-              className={`marketRow ${item.symbol === selectedSymbol ? "active" : ""}`}
-              onClick={() => onSelectSymbol(item.symbol)}
+              className={filter === item.id ? "active" : ""}
+              onClick={() => setFilter(item.id)}
             >
-              <div>
-                <strong>{item.symbol}</strong>
-                <span>{item.status}</span>
-              </div>
-              <div>
-                <strong>{formatPrice(item.price)}</strong>
-                <span>{formatCompactCurrency(item.turnoverUsd)}</span>
-              </div>
-              <div>
-                <Badge tone={item.side === "long" ? "positive" : item.side === "short" ? "negative" : "neutral"}>
-                  {item.side ? item.side.toUpperCase() : "WATCH"}
-                </Badge>
-                <span>{formatNumber(item.score, 2)}</span>
-              </div>
+              {item.label}
             </button>
           ))}
         </div>
-      </aside>
+      </div>
+
+      <div className="marketRows">
+        {visibleMarkets.length ? visibleMarkets.map((item) => (
+          <button
+            key={item.symbol}
+            type="button"
+            className={`marketRow ${item.symbol === selectedSymbol ? "active" : ""}`}
+            onClick={() => {
+              onSelectSymbol(item.symbol);
+              setMarketListOpen(false);
+            }}
+          >
+            <div>
+              <strong>{item.symbol}</strong>
+              <span>{humanizeKey(item.status)}</span>
+            </div>
+            <div>
+              <strong>{formatPrice(item.price)}</strong>
+              <span>{formatPercent(item.changePct)}</span>
+            </div>
+            <div>
+              <Badge tone={item.side === "long" ? "positive" : item.side === "short" ? "negative" : "neutral"}>
+                {item.side ? item.side.toUpperCase() : "WATCH"}
+              </Badge>
+              <span>{formatNumber(item.score, 2)}</span>
+            </div>
+          </button>
+        )) : (
+          <EmptyState title="Список порожній" description="Поточний фільтр нічого не повернув. Спробуйте інший режим або пошук." />
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <div className="marketLayout">
+      {!isCompact ? (
+        <aside className="marketListPanel">
+          {listContent}
+        </aside>
+      ) : null}
 
       <section className="marketMain">
         <Panel
-          title={`${selectedSymbol} · 5m Market`}
-          subtitle="Candlestick chart з шаром entry/exit/candidate/wall/liquidity та volume histogram."
+          title="Ринок"
+          subtitle="5m-графік з entry/exit/candidate-рівнями і швидким поясненням, чому бот увійшов або не увійшов."
           actions={
-            <div className="layerToggles">
-              {layers.map((layer) => (
-                <button
-                  key={layer}
-                  type="button"
-                  className={visibleLayers[layer] ? "active" : ""}
-                  onClick={() => setVisibleLayers((prev) => ({ ...prev, [layer]: !prev[layer] }))}
-                >
-                  {layer}
+            <div className="panelActionsRow">
+              {isCompact ? (
+                <button type="button" className="ghostButton" onClick={() => setMarketListOpen(true)}>
+                  Символи
                 </button>
-              ))}
+              ) : null}
+              <details className="layerPopover">
+                <summary>Шари</summary>
+                <div className="layerPopoverMenu">
+                  {groupedLayers.map((group) => {
+                    const enabled = group.layers.every((layer) => visibleLayers[layer]);
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        className={enabled ? "active" : ""}
+                        onClick={() => {
+                          setVisibleLayers((current) => {
+                            const next = { ...current };
+                            for (const layer of group.layers) {
+                              next[layer] = !enabled;
+                            }
+                            return next;
+                          });
+                        }}
+                      >
+                        {group.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+              {!isCompact ? (
+                <button type="button" className="ghostButton" onClick={() => setDetailCollapsed((value) => !value)}>
+                  {detailCollapsed ? "Показати деталі" : "Сховати деталі"}
+                </button>
+              ) : null}
             </div>
           }
         >
-          <MarketChart
-            candles={marketCandles}
-            markers={marketMarkers}
-            visibleLayers={visibleLayers}
-            signalDetail={selectedSignal}
-            tradeDetail={selectedTrade}
-            onSelectSignal={onSelectSignal}
-            onSelectTrade={onSelectTrade}
-          />
+          <div className="marketHero">
+            <div className="marketHeroMain">
+              <div className="marketHeroTitle">
+                <h2>{selectedSymbol}</h2>
+                <div className="marketHeroMeta">
+                  <Badge tone={selectedMarket?.side === "long" ? "positive" : selectedMarket?.side === "short" ? "negative" : "neutral"}>
+                    {selectedMarket?.side ? selectedMarket.side.toUpperCase() : "WATCH"}
+                  </Badge>
+                  <Badge tone={statusTone}>{selectedMarket?.hasPosition ? "Є позиція" : selectedMarket?.hasCandidate ? "Є candidate" : "Спостереження"}</Badge>
+                  <Badge tone="info">{typeof marketDetail?.regime === "string" ? marketDetail.regime : humanizeKey(String(marketDetail?.regime?.["regime"] || selectedMarket?.h1Regime || "—"))}</Badge>
+                </div>
+              </div>
+
+              <div className="marketStatsStrip">
+                <MarketStat label="Current price" value={formatPrice(marketDetail?.price ?? selectedMarket?.price)} />
+                <MarketStat label="24h change" value={formatPercent(selectedMarket?.changePct)} tone={selectedMarket && selectedMarket.changePct < 0 ? "negative" : "positive"} />
+                <MarketStat label="Turnover" value={formatCompactCurrency(marketDetail?.turnoverUsd ?? selectedMarket?.turnoverUsd)} />
+                <MarketStat label="Signal score" value={formatNumber(selectedMarket?.score, 2)} />
+                <MarketStat label="Market regime" value={typeof marketDetail?.regime === "string" ? marketDetail.regime : humanizeKey(String(selectedMarket?.h1Regime || "—"))} />
+                <MarketStat label="Status" value={humanizeKey(selectedMarket?.status || "watch")} />
+              </div>
+            </div>
+
+            <MarketChart
+              candles={marketCandles}
+              markers={marketMarkers}
+              visibleLayers={visibleLayers}
+              signalDetail={selectedSignal}
+              tradeDetail={selectedTrade}
+              onSelectSignal={onSelectSignal}
+              onSelectTrade={onSelectTrade}
+            />
+          </div>
         </Panel>
-
-        <div className="marketSummaryBar">
-          <Info label="24h turnover" value={formatCompactCurrency(marketDetail?.turnoverUsd)} />
-          <Info label="Spread" value={formatPercent(marketDetail?.spreadPct)} />
-          <Info label="Depth" value={formatCompactCurrency(marketDetail?.depthUsd)} />
-          <Info label="Flow score" value={formatNumber(marketDetail?.flow?.flowScore, 2)} />
-          <Info label="Trade delta" value={formatNumber(marketDetail?.flow?.tradeDelta, 2)} />
-          <Info label="Imbalance" value={formatNumber(marketDetail?.flow?.imbalance, 2)} />
-          <Info label="H1 regime" value={typeof marketDetail?.regime === "string" ? marketDetail.regime : String(marketDetail?.regime?.regime || "—")} />
-        </div>
       </section>
 
-      <section className="marketSide">
-        <SignalReasonPanel signal={selectedSignal} trade={selectedTrade} />
-      </section>
+      {!isCompact ? (
+        <section className={`marketSide ${detailCollapsed ? "collapsed" : ""}`}>
+          <SignalReasonPanel signal={selectedSignal} trade={selectedTrade} />
+        </section>
+      ) : null}
+
+      <Drawer open={isCompact && marketListOpen} title="Список монет" onClose={() => setMarketListOpen(false)}>
+        {listContent}
+      </Drawer>
+
     </div>
   );
 }
 
-function Info({ label, value }: { label: string; value: string }) {
+function MarketStat({
+  label,
+  value,
+  tone = "neutral"
+}: {
+  label: string;
+  value: string;
+  tone?: "neutral" | "positive" | "negative";
+}) {
   return (
-    <div className="infoChip">
+    <div className={`marketStat tone-${tone}`}>
       <span>{label}</span>
       <strong>{value}</strong>
     </div>

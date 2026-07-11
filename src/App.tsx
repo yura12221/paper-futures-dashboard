@@ -1,29 +1,36 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { defaultApiBaseUrl, resolveApiBaseUrl } from "./lib/telemetry-client";
 import { formatDateTime } from "./lib/formatters";
 import { useTerminalData } from "./hooks/use-terminal-data";
+import { useMediaQuery } from "./hooks/use-media-query";
 import { Sidebar } from "./components/layout/Sidebar";
 import { Topbar } from "./components/layout/Topbar";
 import { OverviewPage } from "./pages/OverviewPage";
-import { MarketPage } from "./pages/MarketPage";
-import { PositionsPage } from "./pages/PositionsPage";
-import { CandidatesPage } from "./pages/CandidatesPage";
-import { TradesPage } from "./pages/TradesPage";
-import { EarlyAbortPage } from "./pages/EarlyAbortPage";
-import { RejectedSignalsPage } from "./pages/RejectedSignalsPage";
-import { AnalyticsPage } from "./pages/AnalyticsPage";
-import { SystemPage } from "./pages/SystemPage";
 import { Drawer } from "./components/common/Drawer";
 import { SignalReasonPanel } from "./components/market/SignalReasonPanel";
 import { ErrorBoundary } from "./components/layout/ErrorBoundary";
 import { EmptyState } from "./components/common/EmptyState";
 import type { PageId } from "./types/telemetry";
 
+const MarketPage = lazy(async () => ({ default: (await import("./pages/MarketPage")).MarketPage }));
+const PositionsPage = lazy(async () => ({ default: (await import("./pages/PositionsPage")).PositionsPage }));
+const CandidatesPage = lazy(async () => ({ default: (await import("./pages/CandidatesPage")).CandidatesPage }));
+const TradesPage = lazy(async () => ({ default: (await import("./pages/TradesPage")).TradesPage }));
+const EarlyAbortPage = lazy(async () => ({ default: (await import("./pages/EarlyAbortPage")).EarlyAbortPage }));
+const RejectedSignalsPage = lazy(async () => ({ default: (await import("./pages/RejectedSignalsPage")).RejectedSignalsPage }));
+const AnalyticsPage = lazy(async () => ({ default: (await import("./pages/AnalyticsPage")).AnalyticsPage }));
+const SystemPage = lazy(async () => ({ default: (await import("./pages/SystemPage")).SystemPage }));
+
+function PageFallback() {
+  return <EmptyState title="Завантаження сторінки" description="Компоненти підтягуються окремо, щоб перший екран відкривався швидше." />;
+}
+
 export default function App() {
   const {
     state,
     selectedSymbol,
     setSelectedSymbol,
+    selectedMarket,
     marketDetail,
     marketCandles,
     marketMarkers,
@@ -34,9 +41,10 @@ export default function App() {
   } = useTerminalData();
   const [page, setPage] = useState<PageId>("overview");
   const [cloudflareUrl, setCloudflareUrl] = useState<string>(defaultApiBaseUrl());
+  const useGlobalDrawer = useMediaQuery("(max-width: 1180px)") || page !== "market";
 
   const runtime = state.runtime;
-  const drawerOpen = Boolean(selectedSignal || selectedTrade);
+  const drawerOpen = Boolean(selectedSignal || selectedTrade) && useGlobalDrawer;
 
   useEffect(() => {
     let disposed = false;
@@ -72,19 +80,28 @@ export default function App() {
                 title={state.offline ? "BOT OFFLINE" : "Завантаження terminal UI"}
                 description={
                   state.offline
-                    ? `Останнє успішне оновлення: ${formatDateTime(state.lastSuccessfulAt)}. Дані не скинуті, reconnect триває автоматично.`
+                    ? `Останнє успішне оновлення: ${formatDateTime(state.lastSuccessfulAt)}. Дані не очищені, reconnect триває автоматично.`
                     : "Telemetry bootstrap, analytics і market summary ще не прийшли."
                 }
               />
             ) : null}
 
             {runtime && state.marketList && state.analytics ? (
-              <>
-                {page === "overview" ? <OverviewPage runtime={runtime} /> : null}
+              <Suspense fallback={<PageFallback />}>
+                {page === "overview" ? (
+                  <OverviewPage
+                    runtime={runtime}
+                    offline={state.offline}
+                    latencyMs={state.latencyMs}
+                    onSelectSignal={(signalId) => { void selectSignal(signalId); }}
+                    onSelectTrade={(tradeId) => { void selectTrade(tradeId); }}
+                  />
+                ) : null}
                 {page === "market" ? (
                   <MarketPage
                     markets={state.marketList.items}
                     selectedSymbol={selectedSymbol}
+                    selectedMarket={selectedMarket}
                     onSelectSymbol={setSelectedSymbol}
                     marketDetail={marketDetail}
                     marketCandles={marketCandles}
@@ -99,7 +116,7 @@ export default function App() {
                   <PositionsPage rows={runtime.positions} onSelectSignal={(signalId) => { void selectSignal(signalId); }} />
                 ) : null}
                 {page === "candidates" ? (
-                  <CandidatesPage rows={[...runtime.candidates.active, ...runtime.candidates.recent]} />
+                  <CandidatesPage rows={[...runtime.candidates.active, ...runtime.candidates.recent]} onSelectSignal={(signalId) => { void selectSignal(signalId); }} />
                 ) : null}
                 {page === "trades" ? (
                   <TradesPage rows={runtime.trades.items} onSelectTrade={(tradeId) => { void selectTrade(tradeId); }} />
@@ -107,8 +124,8 @@ export default function App() {
                 {page === "early-abort" ? <EarlyAbortPage payload={runtime.earlyAborts} /> : null}
                 {page === "rejected" ? <RejectedSignalsPage rows={runtime.rejectedSignals.items} /> : null}
                 {page === "analytics" ? <AnalyticsPage analytics={state.analytics} /> : null}
-                {page === "system" ? <SystemPage runtime={runtime} /> : null}
-              </>
+                {page === "system" ? <SystemPage runtime={runtime} cloudflareUrl={cloudflareUrl} /> : null}
+              </Suspense>
             ) : null}
           </main>
         </div>
